@@ -12,7 +12,7 @@ In a [kumu](https://github.com/suru-lang/suru#building-projects-kumu) project:
 kumu 追加 github.com/suru-lang/http
 ```
 
-Suru 0.9.1 or later is required (the library and the examples write procedures with 「以下の手順です … 以上です」, and the library writes its C functions with 「以下は外部の入出力動作です … 以上です」).
+Suru 0.9.1 or later is required (the library and the examples write procedures with 「以下の手順です … 以上です」, and the library writes its C functions with 「以下は外部の入出力動作です … 以上です」). Static file serving needs a core with `ファイル内の情報取得する`, which gets a file's size and modification time (the version after 0.13.2, suru-lang/suru#263).
 
 On Windows, use the MSYS2 UCRT64 shell with clang, lld and pkgconf (`pacman -S mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-pkgconf`) and Suru 0.8.0 or later (the first release with Windows support).
 
@@ -214,7 +214,14 @@ Suru must be a version with `ビット積にする`, `Base64符号化する`, �
 7. **Missing files are 404, unreadable files 403.** Failures while reading are caught by the server's `試行する` and become 500.
 8. **Folders give index.html; no listings.** If the path points to a folder and ends in `/`, its index.html is returned (404 if absent). If it doesn't end in `/`, it is redirected with 301 to the path with `/` added (query unchanged).
 9. **Content-Type comes from the extension.** It is decided by `MIME表`, case-insensitively. Text types (html, htm, css, js, mjs, json, txt, md, csv, xml, svg) get `; charset=utf-8`. Anything not in the table, or without an extension, is `application/octet-stream`. `道 を 種類判定する` looks it up.
-10. **Files are read whole before sending.** Sending large files in pieces and cache headers are not available yet (future work).
+10. **Files are read whole before sending.** Sending large files in pieces is not available yet (future work).
+
+### Cache headers
+
+1. **Files get Last-Modified and ETag.** A file response from `配信する` or `前置付配信する` carries the modification time from the core's `ファイル内の情報取得する` as `Last-Modified: Sun, 06 Nov 1994 08:49:37 GMT` (`時刻 を HTTP日付にする`), and the size and modification time (in milliseconds) as `ETag: "21-1767323045500"` (`大きさ と 時刻 を ETagにする`). The contents are not read to compute it, so it is fast for large files, and the tag changes when the file is rewritten.
+2. **A match gives a 304 without a body.** When the request's `If-None-Match` has the same tag (also with `W/`, as one of a `,`-separated list, or `*`), the answer is 304 Not Modified. When there is no `If-None-Match` and `If-Modified-Since` is the same string as `Last-Modified`, it is also 304 (the dates are not compared as times; this checks that the browser sent back the same string). A 304 carries only ETag and Last-Modified.
+3. **Other responses stay as they are.** Only a 200 response with an ETag becomes a 304 (404 and 301 do not change). `応答 を 要求 で 条件付応答にする` does the same for a response you make yourself.
+4. **No Content-Length for 204 and 304.** Neither has a body (other responses still get the body's length).
 
 ### Sending bit by bit
 
@@ -289,7 +296,6 @@ Tests are in `試験/`, and the site to serve is in `試験/サイト/`. CI buil
 
 ## Future work
 
-- Caching: add `Last-Modified` and `ETag`, and answer `If-Modified-Since` and `If-None-Match` with 304 (the core needs a way to get file modification times)
 - Read and send large files bit by bit, answer `Range` with 206
 - Let users extend `MIME表` (a version of 配信する that takes a table)
 - Compression (`Accept-Encoding: gzip`)
