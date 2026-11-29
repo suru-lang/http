@@ -56,6 +56,9 @@ jobs:
           check /%E7%94%BB%E5%83%8F "301 text/plain; charset=utf-8"
           check /api/x "200 text/plain; charset=utf-8"
           check /no.html "404 text/plain; charset=utf-8"
+          etag=$(curl -s -D - -o /dev/null http://127.0.0.1:8080/ | tr -d '\r' | sed -n 's/^ETag: //p')
+          echo "ETag: $etag"; [ -n "$etag" ]
+          got=$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $etag" http://127.0.0.1:8080/); echo "If-None-Match → $got"; [ "$got" = 304 ]
           check /../%E7%B5%84.suru "403 text/plain; charset=utf-8"
           check /%2e%2e/%E7%B5%84.suru "403 text/plain; charset=utf-8"
           curl -s http://127.0.0.1:8080/%E7%94%BB%E5%83%8F/%E5%8D%B0.png | cmp - 例/公開/画像/印.png

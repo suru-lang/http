@@ -11,6 +11,7 @@
 # - `「127.0.0.1:8080」 を 案内すること で HTTP内の待受する`: accept only from the same machine (a number means 0.0.0.0). Every listening function takes this.
 # - `8080 を （「public」 を HTTP内の配信すること） で HTTP内の動作待受する`: serve the files under the folder public.
 # - `「/static」 から 「public」 を 要求 で HTTP内の前置付配信する`: serve only /static/… from public.
+#   Files get Last-Modified and ETag, and a request whose If-None-Match (or If-Modified-Since) matches gets a 304 without a body.
 #
 # A request is a record of 方法 (such as 「GET」), 道 (「/a?b=1」), `見出し` and 本文. A response is a record of 状態, `見出し` and 本文.
 # Headers are a list of name and value pairs. The header names of a request are lower-cased.
@@ -21,6 +22,7 @@
 「通信」 を 読み込む
 「スレッド」 を 読み込む
 「ファイル」 を 読み込む
+「時間」 を 読み込む
 
 # A request: 方法 (such as 「GET」), 道 (such as 「/a?b=1」), `見出し` (name and value pairs, names in lower case) and 本文.
 要求 とは 方法 と 道 と 見出し と 本文 の 組
@@ -100,7 +102,9 @@
 ただし 最初 とは 「HTTP/1.1 」 + （応答 の 状態 を 文字列化する） + 「 」 + （応答 の 状態 を 状態名にする） + 復帰改行
 ただし 長さ とは （「Content-Length」 と （応答 の 本文 を 本文長計測して 文字列化する））
 ただし 接続行 とは （「Connection」 と 「close」）
-ただし 行一覧 とは （応答 の 見出し + （長さ と 接続行）） の それぞれ を 見出し行にする
+ただし 行一覧 とは （応答 の 見出し + 終わりの行） の それぞれ を 見出し行にする
+# 204 と 304 には Content-Length を付けない(本文がない)
+ただし 終わりの行 とは もし 応答 の 状態 = 204 または 応答 の 状態 = 304 ならば （接続行 を 空 に 挿入する） そうでなければ 長さ と 接続行
 
 # The whole response as text: the headers and the body.
 応答 を 応答文にする は 文字列
@@ -165,6 +169,7 @@ s を 長さにする とは s を 数値にする
 #   「..」「.」「\」、%00、フォルダの外を指すシンボリックリンクは 403。「.」で始まる名前(.git など)は 404
 #   フォルダを指す道は、/ で終わっていなければ / を足した道へ 301、終わっていれば index.html(一覧は出さない)
 #   Content-Type は拡張子から MIME表 で決める(分からなければ application/octet-stream)
+#   ファイルには Last-Modified と ETag を付け、If-None-Match(なければ If-Modified-Since)が合えば本文なしの 304 を返す
 
 # The table of file extensions and their Content-Type, used by `種類判定する`.
 MIME表 とは （「html」 と 「text/html; charset=utf-8」） と （「htm」 と 「text/html; charset=utf-8」） と （「css」 と 「text/css; charset=utf-8」） と （「js」 と 「text/javascript; charset=utf-8」） と （「mjs」 と 「text/javascript; charset=utf-8」） と （「json」 と 「application/json; charset=utf-8」） と （「txt」 と 「text/plain; charset=utf-8」） と
@@ -237,7 +242,7 @@ x が 中身有である とは x ≠ 「」
   そうでなければ もし 後ろ = 「」 ならば （道 + 「/」 + 問い を 転送応答する） を 結果にする
   そうでなければ もし 後ろ が 「/」 で 先頭一致でない ならば 見つからない を 結果にする
   そうでなければ もし 復号 が 理由 の 失敗 ならば 不正要求 を 結果にする
-  そうでなければ フォルダ を 部品 で 転送先 に 部品配信する
+  そうでなければ （フォルダ を 部品 で 転送先 に 部品配信する） を （r を 受け取って r を 要求 で 条件付応答にする を 返すこと） で 写像する
 ただし 道 とは 要求 の 道 を 道部分にする
 ただし 問い とは 要求 の 道 から （道 の 長さ） を 先頭削除する
 ただし 後ろ とは 道 から （前置き の 長さ） を 先頭削除する
@@ -278,9 +283,49 @@ r から x を 置場判定する とは 「無」
 
 文字列 を 文字列 で 読込配信する は 応答 の 動作
 実 を 道 で 読込配信する とは 以下の手順です
+  情報 とは 実 を ファイル内の情報取得した 結果
   本文 とは 実 を ファイル内のバイト列読込した 結果
-  本文 を （道 を 種類判定する） で 種類付応答して 結果にする
+  r とは 本文 を （道 を 種類判定する） で 種類付応答する
+  r2 とは r に 「Last-Modified」 と （情報 の 更新時刻 を HTTP日付にする） を 見出し追加する
+  （r2 に 「ETag」 と （情報 の 大きさ と 情報 の 更新時刻 を ETagにする） を 見出し追加する） を 結果にする
   以上です
+
+# --- キャッシュの見出し(Last-Modified・ETag と 304) ---
+
+数 を 二桁にする は 文字列
+n を 二桁にする とは もし n < 10 ならば 「0」 + （n を 文字列化する） そうでなければ n を 文字列化する
+
+# The HTTP date (RFC 9110) of a time in seconds since 1970-01-01 00:00:00 UTC, like 「Sun, 06 Nov 1994 08:49:37 GMT」.
+数 を HTTP日付にする は 文字列
+t を HTTP日付にする とは 曜日 + 「, 」 + （d の 日 を 二桁にする） + 「 」 + 月 + 「 」 + （d の 年 を 文字列化する） + 「 」 + 時刻 + 「 GMT」
+ただし d とは （t を 切捨する） を 時間内の世界日時にする
+ただし 曜日 とは （「Sun」 と 「Mon」 と 「Tue」 と 「Wed」 と 「Thu」 と 「Fri」 と 「Sat」） から （d を 時間内の曜日番号にする） + 1 を 番目取得する
+ただし 月 とは （「Jan」 と 「Feb」 と 「Mar」 と 「Apr」 と 「May」 と 「Jun」 と 「Jul」 と 「Aug」 と 「Sep」 と 「Oct」 と 「Nov」 と 「Dec」） から d の 月 を 番目取得する
+ただし 時刻 とは （d の 時 を 二桁にする） + 「:」 + （d の 分 を 二桁にする） + 「:」 + （d の 秒 を 二桁にする）
+
+# The ETag of a file from its size and modification time (in milliseconds), like 「"5-1700000000000"」.
+数 と 数 を ETagにする は 文字列
+大きさ と 時刻 を ETagにする とは 「"」 + （大きさ を 文字列化する） + 「-」 + （（時刻 * 1000） を 切捨して 文字列化する） + 「"」
+
+# If-None-Match の1つの印が合うか(「*」、同じ印、W/ の付いた同じ印)
+文字列 が 文字列 に 印合致である は 真偽
+x が 印 に 印合致である とは y = 「*」 または y = 印 または y = 「W/」 + 印
+ただし y とは x を 空白除去する
+
+# A 200 response with an ETag becomes a 304 without a body when the request's If-None-Match has that ETag,
+# or, when there is no If-None-Match, its If-Modified-Since is the same as Last-Modified. Other responses stay as they are.
+応答 を 要求 で 条件付応答にする は 応答
+r を 要求 で 条件付応答にする とは
+  もし r の 状態 = 200 かつ 印 ≠ 「」 かつ 合う ならば 状態 は 304 で 見出し は 残す見出し で 本文 は （「」 を バイト列にする） の 応答
+  そうでなければ r
+ただし 印 とは r の 見出し から 「ETag」 を 見出し取得する
+ただし 時刻 とは r の 見出し から 「Last-Modified」 を 見出し取得する
+ただし 印要求 とは 要求 から 「If-None-Match」 を 見出し値にする
+ただし 時刻要求 とは 要求 から 「If-Modified-Since」 を 見出し値にする
+ただし 合う とは
+  もし 印要求 ≠ 「」 ならば （印要求 を 「,」 で 分割する） が （x を 受け取って x が 印 に 印合致である を 返すこと） で 一部真である
+  そうでなければ 時刻要求 ≠ 「」 かつ 時刻要求 = 時刻
+ただし 残す見出し とは （「ETag」 と 印） と （「Last-Modified」 と 時刻）
 
 # --- 待ち受ける ---
 # 1件ごとに 試行する で囲み、途中で失敗したら(関数のエラー、壊れた要求、相手が切れたなど)
@@ -463,5 +508,5 @@ s を 接続 へ 逐次送信する とは
 
 試行答えする と 動作試行答えする と 接続渡し続けする と 担当者開始する と 担当者一人開始する と 担当者付待受する と 十六進値にする と 百分率復号する と
   文字列組立する と 危険部品である と 隠し部品である と 中身有である と 見つからない と 禁止 と 方法違い と 不正要求 と 部品配信する と 置場判定する と
-  道配信する と 中身配信する と 読込配信する と 十六進文字列にする と 十六進字にする と 文字列待受開始する と 直接一件答えする と 直接試行答えする と
+  道配信する と 中身配信する と 読込配信する と 二桁にする と 印合致である と 十六進文字列にする と 十六進字にする と 文字列待受開始する と 直接一件答えする と 直接試行答えする と
   直接受付続けする は 非公開とする
